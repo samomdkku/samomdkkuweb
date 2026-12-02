@@ -49,7 +49,7 @@ import { ROTATION_2570 as ROUND } from '../../data/rotation-2570.js';
 import { groupTimetable, weekOf, blockIndexOfWeek, thDate, thRange, weeksLabel } from './schedule.js';
 import {
   buildModel, buildFeed, reasonText, fullName, displayName, matchesQuery, genderTh, agoTh, parseGpa,
-  swapPairs, lastMoves, diffBoards, isRecent, criteriaTh, ruleNeedsGpa,
+  swapPairs, lastMoves, studentMovePaths, diffBoards, isRecent, criteriaTh, ruleNeedsGpa,
   chainPeople, chainOffers, myChains, chainYeses, routesTo, chainCycles,
   formatMissingGpaCopyText, retryDelayMs, OFF_CRITERIA, offCriteriaText,
 } from './model.js';
@@ -66,10 +66,12 @@ const state = {
   board: null,
   model: null,
   moves: new Map(),       // student id → last move (model.js lastMoves)
+  paths: new Map(),       // student id → full move path (model.js studentMovePaths)
   view: 'mine',
   feedFilter: 'all',
   onlyEligible: false,
   onlyMissingGpa: false,
+  onlyMoved: false,
   query: '',
   openGroups: new Set(),
   busy: false,
@@ -195,6 +197,7 @@ async function load() {
     if (!state.practice) state.realMe = board.me || null;
     state.model = buildModel(board);
     state.moves = lastMoves(board);
+    state.paths = studentMovePaths(board);
     // A board from the OTHER mode is not "what changed".
     const sameMode = !!prev?.practice === !!board.practice;
     announce(sameMode ? diffBoards(prev, board) : null, prev);
@@ -416,6 +419,7 @@ function paintStatus() {
     return;
   }
   const open = r.swaps_live;
+  const hasMoves = (state.board.moves || []).length > 0;
   const close = r.swaps_close_at ? new Date(r.swaps_close_at) : null;
   const closeTxt = close
     ? ` · ปิด ${close.getDate()}/${close.getMonth() + 1} ${String(close.getHours()).padStart(2, '0')}:${String(close.getMinutes()).padStart(2, '0')} น.`
@@ -423,13 +427,13 @@ function paintStatus() {
   el.innerHTML = `
     <span class="rot-pill ${open ? 'is-open' : 'is-closed'}">
       <i class="bi ${open ? 'bi-arrow-left-right' : 'bi-lock'}" aria-hidden="true"></i>
-      ${open ? `เปิดให้แลกอยู่${escHtml(closeTxt)}` : 'ยังไม่เปิดให้แลก — ดูได้อย่างเดียว'}
+      ${open ? `เปิดให้แลกอยู่${escHtml(closeTxt)}` : (hasMoves ? 'ปิดการแลกแล้ว — สรุปผล Rotation' : 'ยังไม่เปิดให้แลก — ดูได้อย่างเดียว')}
     </span>
     ${state.stale
       ? `<span class="rot-pill is-stale" role="status"><i class="bi bi-arrow-repeat" aria-hidden="true"></i>เชื่อมต่อไม่ได้ชั่วคราว ข้อมูลอาจไม่ล่าสุด · กำลังลองใหม่</span>`
-      : `<span class="rot-live-dot ${state.live ? 'is-live' : ''}">
+      : (open ? `<span class="rot-live-dot ${state.live ? 'is-live' : ''}">
       <span aria-hidden="true"></span>${state.live ? 'อัปเดตสด' : 'อัปเดตทุก 1 นาที'}
-    </span>`}`;
+    </span>` : '')}`;
 }
 
 // ── small pieces ─────────────────────────────────────────────────────────────
@@ -461,6 +465,38 @@ function contactLine(s) {
 
 function moveArrow(from, to) {
   return `${groupChip(from, 'is-sm')}<i class="bi bi-arrow-right rot-arrow" aria-hidden="true"></i>${groupChip(to, 'is-sm')}`;
+}
+
+function pathChipsHtml(path) {
+  return path.map((g) => groupChip(g, 'is-sm'))
+    .join('<i class="bi bi-arrow-right rot-arrow" aria-hidden="true"></i>');
+}
+
+function stepPartnerText(step, byId) {
+  if (step.kind === 'admin') return 'ผู้ดูแลย้าย';
+  const names = (step.partners || []).map((p) => {
+    const ps = byId.get(p.id);
+    return `${escHtml(shortName(ps))} (${escHtml(p.from)}→${escHtml(p.to)})`;
+  });
+  if (step.kind === 'chain') {
+    return `แลกต่อเนื่อง 3 คน${names.length ? ` กับ ${names.join(' และ ')}` : ''}`;
+  }
+  const off = step.kind === 'off_criteria' ? ` · ${offCriteriaText(step.off_criteria_reason, 'done')}` : '';
+  return `${names.length ? `แลกกับ ${names.join(', ')}` : 'แลกกลุ่ม'}${off}`;
+}
+
+function moveStepsHtml(pathInfo, byId) {
+  if (!pathInfo?.steps?.length) return '';
+  return `<div class="rot-path-box">
+    <div class="rot-path-line">เส้นทาง ${pathChipsHtml(pathInfo.path)}</div>
+    <ul class="rot-path-steps">
+      ${pathInfo.steps.map((st) => `<li>
+        ${moveArrow(st.from, st.to)}
+        <span>${stepPartnerText(st, byId)}</span>
+        <span class="rot-muted">${agoTh(st.at)}</span>
+      </li>`).join('')}
+    </ul>
+  </div>`;
 }
 
 /** One completed swap, drawn as the two people crossing over. */
@@ -545,6 +581,8 @@ function paintMe() {
   else when = 'ครบทุก Block แล้ว';
   const gpaVal = me.gpa === null || me.gpa === undefined ? '' : Number(me.gpa).toFixed(2);
   const editCount = me.gpa_edit_count || 0;
+  const closed = !r.swaps_live;
+  const myPath = state.paths.get(me.id);
   el.innerHTML = `
     <div class="rot-me-top">
       <div class="rot-me-group ${state.flash.has(me.id) ? 'is-flash' : ''}" data-g="${escHtml(me.current_group)}" aria-label="กลุ่มของฉัน">
@@ -552,12 +590,13 @@ function paintMe() {
         <span class="rot-me-group-letter">${escHtml(me.current_group)}</span>
       </div>
       <div class="rot-me-who">
-        <p class="rot-me-name">${escHtml(me.prefix)}${escHtml(fullName(me))}${me.staying ? ' <span class="rot-tag is-stay"><i class="bi bi-pin-angle-fill" aria-hidden="true"></i> อยู่กลุ่มนี้</span>' : ''}</p>
+        <p class="rot-me-name">${escHtml(me.prefix)}${escHtml(fullName(me))}${!closed && me.staying ? ' <span class="rot-tag is-stay"><i class="bi bi-pin-angle-fill" aria-hidden="true"></i> อยู่กลุ่มนี้</span>' : ''}</p>
         <p class="rot-me-nick">${me.nickname ? `ชื่อเล่น <strong>${escHtml(me.nickname)}</strong>` : 'ยังไม่มีชื่อเล่น'}${state.practice ? '' : ' · <a href="/me">แก้ที่ ข้อมูลของฉัน</a>'}</p>
         <p class="rot-me-meta">${escHtml(me.student_id)} · ${genderTh(me.gender)}${moved ? ` · <span class="rot-moved">ย้ายจากกลุ่ม ${escHtml(me.original_group)}</span>` : ''}</p>
         <p class="rot-me-when">${when}</p>
       </div>
     </div>
+    ${closed ? (myPath?.steps?.length ? `<div class="rot-me-path">${moveStepsHtml(myPath, state.model.byId)}</div>` : '<p class="rot-muted mb-0">อยู่กลุ่มเดิม (ไม่มีย้าย)</p>') : `
     <div class="rot-stay ${me.staying ? 'is-on' : ''}">
       <label class="rot-stay-label form-switch">
         <input class="form-check-input" type="checkbox" role="switch" data-rot-input="stay" ${me.staying ? 'checked' : ''}>
@@ -599,7 +638,7 @@ function paintMe() {
       </label>
       <p class="rot-field-error" data-rot-profile-error hidden></p>
       <button type="submit" class="btn btn-sm btn-outline-secondary rot-profile-save">บันทึก</button>
-    </form>`;
+    </form>`}`;
 }
 
 /** "Where do I start?" — four steps, each ticked from the board itself. */
@@ -607,11 +646,11 @@ function paintGuide() {
   const el = $('rotGuide');
   const gb = $('rotGuideBtn');
   const me = state.board.me;
-  if (!me) { el.hidden = true; el.innerHTML = ''; if (gb) gb.hidden = true; return; }
+  const live = state.board.round.swaps_live;
+  if (!me || !live) { el.hidden = true; el.innerHTML = ''; if (gb) gb.hidden = true; return; }
   if (gb) gb.hidden = !state.guideHidden;
   if (state.guideHidden) { el.hidden = true; el.innerHTML = ''; return; }
   const m = state.model;
-  const live = state.board.round.swaps_live;
   const filled = me.gpa !== null && me.gpa !== undefined && !!me.contact;
   const asked = m.outgoing.length > 0 || myChains(state.board).started.length > 0;
   const swapped = swapPairs(state.board).some((p) => p.aId === me.id || p.bId === me.id)
@@ -646,6 +685,7 @@ function paintAlert() {
   const el = $('rotAlert');
   const m = state.model;
   const live = state.board.round.swaps_live;
+  if (!live) { el.hidden = true; el.innerHTML = ''; return; }
   const dismissed = readDismissedOffers();
   const allChainOff = m.me ? chainOffers(state.board) : [];
   const chainOff = allChainOff.filter(({ chain: c }) => !dismissed.has(c.id));
@@ -743,10 +783,10 @@ function personLine(s) {
 function paintInbox() {
   const el = $('rotInbox');
   const m = state.model;
+  const live = state.board?.round?.swaps_live;
   const ch = myChains(state.board);
   const total = (m.outgoing?.length || 0) + ch.started.length + ch.committed.length;
-  if (!m.me || !total) { el.innerHTML = ''; return; }
-  const live = state.board?.round?.swaps_live;
+  if (!live || !m.me || !total) { el.innerHTML = ''; return; }
   const legState = (c, l) => {
     if (!l.taker_id) {
       return l.target_id ? `รอ ${escHtml(shortName(m.byId.get(l.target_id)))}` : 'รอใครสักคน';
@@ -794,8 +834,11 @@ function paintInbox() {
 }
 
 function paintViews() {
+  const live = !!state.board?.round?.swaps_live;
   document.querySelectorAll('#rotRoot .rot-seg-btn[data-rot-view]').forEach((b) => {
     b.setAttribute('aria-selected', String(b.dataset.rotView === state.view));
+    if (b.dataset.rotView === 'groups') b.textContent = live ? 'หาคนแลก' : 'สรุปผลแต่ละกลุ่ม';
+    if (b.dataset.rotView === 'feed') b.textContent = live ? 'ความเคลื่อนไหว' : 'ประวัติการแลก';
   });
   document.querySelectorAll('#rotRoot [data-rot-pane]').forEach((p) => { p.hidden = p.dataset.rotPane !== state.view; });
   if (state.view === 'mine') paintMine();
@@ -865,8 +908,8 @@ function memberRow(s) {
   const isMe = me && s.id === me.id;
   const mine = m.askedByMe.get(s.id);
   const theirs = m.askedMe.get(s.id);
-  const asks = (m.openAsksBy.get(s.id) || []);
-  const isDim = !!(me && !isMe && !theirs && !mine && (s.staying || s.gender !== me.gender));
+  const asks = live ? (m.openAsksBy.get(s.id) || []) : [];
+  const isDim = !!(live && me && !isMe && !theirs && !mine && (s.staying || s.gender !== me.gender));
   let dimReason = '';
   if (isDim) {
     if (s.staying) dimReason = 'คนนี้เลือกอยู่กลุ่มเดิม ไม่รับคำขอแลก';
@@ -882,10 +925,19 @@ function memberRow(s) {
     }
   }
   const mv = state.moves.get(s.id);
-  const recent = !!mv && isRecent(mv.at);
+  const pathInfo = state.paths.get(s.id);
+  const recent = live && !!mv && isRecent(mv.at);
   const movedAway = s.original_group !== s.current_group;
   let moveLine = '';
-  if (mv && movedAway) {
+  if (!live) {
+    if (pathInfo?.steps?.length) {
+      moveLine = moveStepsHtml(pathInfo, m.byId);
+    } else if (movedAway) {
+      moveLine = `<span class="rot-member-move">เดิมกลุ่ม ${groupChip(s.original_group, 'is-sm')}</span>`;
+    } else {
+      moveLine = `<span class="rot-member-move rot-muted">อยู่กลุ่มเดิม (${escHtml(s.original_group)})</span>`;
+    }
+  } else if (mv && movedAway) {
     const partner = mv.partnerId ? m.byId.get(mv.partnerId) : null;
     let extraKind = '';
     if (mv.kind === 'admin') extraKind = ' · ผู้ดูแลย้าย';
@@ -900,24 +952,24 @@ function memberRow(s) {
         ? `ขอแลกกับ ${escHtml(shortName(m.byId.get(q.target_id)))}`
         : `ขอแลกกับใครก็ได้ในกลุ่ม ${escHtml(q.to_group)}`).join(' · ')}</span>`
     : '';
-  const wishes = s.wishes || [];
-  const wantsMine = !!me && !isMe && wishes.includes(me.current_group);
+  const wishes = live ? (s.wishes || []) : [];
+  const wantsMine = !!(live && me && !isMe && wishes.includes(me.current_group));
   const wishLine = wishes.length && !isMe
     ? `<span class="rot-member-wish">อยากไปกลุ่ม ${wishes.map((g) => groupChip(g, 'is-sm')).join('')}</span>` : '';
-  const needsGpa = ruleNeedsGpa(state.board.round.gpa_rule);
+  const needsGpa = live && ruleNeedsGpa(state.board.round.gpa_rule);
   let offTag = '';
-  if (s.can_off_criteria_swap && !s.staying && !isMe && OFF_CRITERIA[s.off_criteria_reason]) {
+  if (live && s.can_off_criteria_swap && !s.staying && !isMe && OFF_CRITERIA[s.off_criteria_reason]) {
     offTag = ` · <span class="rot-tag is-warn">${offCriteriaText(s.off_criteria_reason, 'tag')}</span>`;
   }
   const gpaTag = needsGpa && !s.has_gpa && !s.staying && !offTag ? ' · <span class="rot-tag is-warn">ยังไม่กรอก GPA</span>' : '';
-  return `<li class="rot-member ${s.can_swap ? 'is-eligible' : ''} ${s.can_off_criteria_swap ? 'is-eligible-off' : ''} ${isMe ? 'is-me' : ''} ${isDim ? 'is-dim' : ''} ${state.flash.has(s.id) ? 'is-flash' : ''} ${recent ? 'is-recent' : ''}"${dimReason ? ` title="${escHtml(dimReason)}"` : ''}>
+  return `<li class="rot-member ${live && s.can_swap ? 'is-eligible' : ''} ${live && s.can_off_criteria_swap ? 'is-eligible-off' : ''} ${isMe ? 'is-me' : ''} ${isDim ? 'is-dim' : ''} ${state.flash.has(s.id) ? 'is-flash' : ''} ${recent ? 'is-recent' : ''}"${dimReason ? ` title="${escHtml(dimReason)}"` : ''}>
     <span class="rot-gender is-${s.gender === 'M' ? 'm' : 'f'}" title="${genderTh(s.gender)}" aria-label="${genderTh(s.gender)}"></span>
     <div class="rot-member-text">
-      <span class="rot-member-name">${escHtml(displayName(s))}${isMe ? ' <span class="rot-tag">คุณ</span>' : ''}${s.staying ? ' <span class="rot-tag is-stay"><i class="bi bi-pin-angle-fill" aria-hidden="true"></i> อยู่กลุ่มนี้</span>' : ''}${theirs ? ' <span class="rot-tag is-accent">ขอแลกกับคุณ</span>' : ''}${wantsMine ? ' <span class="rot-tag is-wish">อยากมากลุ่มคุณ</span>' : ''}</span>
-      <span class="rot-member-meta">${escHtml(s.student_id)}${s.signed_in ? '' : ' · ยังไม่เคยเข้าเว็บ'}${gpaTag}${offTag}${showGpa() ? ` · <span class="rot-gpa-private" title="เห็นเฉพาะบัญชีที่กำหนด">GPA ${s.gpa === null || s.gpa === undefined ? '—' : escHtml(Number(s.gpa).toFixed(2))}</span>` : ''}</span>
+      <span class="rot-member-name">${escHtml(displayName(s))}${isMe ? ' <span class="rot-tag">คุณ</span>' : ''}${live && s.staying ? ' <span class="rot-tag is-stay"><i class="bi bi-pin-angle-fill" aria-hidden="true"></i> อยู่กลุ่มนี้</span>' : ''}${live && theirs ? ' <span class="rot-tag is-accent">ขอแลกกับคุณ</span>' : ''}${wantsMine ? ' <span class="rot-tag is-wish">อยากมากลุ่มคุณ</span>' : ''}</span>
+      <span class="rot-member-meta">${escHtml(s.student_id)}${live && !s.signed_in ? ' · ยังไม่เคยเข้าเว็บ' : ''}${gpaTag}${offTag}${live && showGpa() ? ` · <span class="rot-gpa-private" title="เห็นเฉพาะบัญชีที่กำหนด">GPA ${s.gpa === null || s.gpa === undefined ? '—' : escHtml(Number(s.gpa).toFixed(2))}</span>` : ''}</span>
       ${moveLine}
       ${wishLine}
-      ${contactLine(s)}
+      ${live ? contactLine(s) : ''}
       ${askLine}
     </div>
     <div class="rot-member-action">
@@ -932,13 +984,14 @@ function showGpa() {
 }
 
 function recentStrip() {
+  const live = !!state.board?.round?.swaps_live;
   const all = [...swapPairs(state.board).map((p) => ({ at: p.at, html: (o) => pairCard(p, o) })),
                ...chainCycles(state.board).map((c) => ({ at: c.at, html: (o) => chainCard(c, o) }))]
     .sort((a, b) => String(b.at).localeCompare(String(a.at)));
   if (!all.length) return '';
-  return `<section class="rot-recent" aria-label="แลกล่าสุด">
+  return `<section class="rot-recent" aria-label="${live ? 'แลกล่าสุด' : 'การแลกที่สำเร็จ'}">
     <div class="rot-recent-head">
-      <h3 class="rot-subtitle">แลกล่าสุด</h3>
+      <h3 class="rot-subtitle">${live ? 'แลกล่าสุด' : 'การแลกที่สำเร็จ'}</h3>
       <button type="button" class="btn btn-link btn-sm p-0" data-rot-act="feed-swaps">ดูทั้งหมด ${all.length} รายการ</button>
     </div>
     <div class="rot-pairs">${all.slice(0, 3).map((x) => x.html({ compact: true })).join('')}</div>
@@ -951,18 +1004,24 @@ function paintGroups() {
   const me = m.me;
   const live = state.board.round.swaps_live;
   const q = state.query;
-  const needsGpa = ruleNeedsGpa(state.board.round.gpa_rule);
-  const missingGpa = (state.board.students || []).filter((s) => !s.has_gpa);
+  const needsGpa = live && ruleNeedsGpa(state.board.round.gpa_rule);
+  const missingGpa = live ? (state.board.students || []).filter((s) => !s.has_gpa) : [];
   const needGpa = missingGpa.filter((s) => !s.staying);
   const stayingMissing = missingGpa.filter((s) => s.staying);
+  const hasMoved = (s) => s.original_group !== s.current_group || (state.paths.get(s.id)?.steps?.length > 0);
+  const totalStudents = (state.board.students || []).length;
+  const movedStudentsCount = (state.board.students || []).filter(hasMoved).length;
+  const totalSwapsCount = swapPairs(state.board).length + chainCycles(state.board).length;
   const groupsHtml = m.groupList.map((g) => {
     let members = g.members.filter((s) => matchesQuery(s, q));
-    if (state.onlyEligible) members = members.filter((s) => s.can_swap || (me && s.id === me.id));
-    if (state.onlyMissingGpa) members = members.filter((s) => !s.has_gpa && !s.staying);
+    if (live && state.onlyEligible) members = members.filter((s) => s.can_swap || (me && s.id === me.id));
+    if (live && state.onlyMissingGpa) members = members.filter((s) => !s.has_gpa && !s.staying);
+    if (!live && state.onlyMoved) members = members.filter(hasMoved);
     if (q.trim() && !members.length) return '';
-    if (state.onlyEligible && me && !g.isMine && !g.eligible) return '';
-    if (state.onlyMissingGpa && !members.length) return '';
-    const open = state.openGroups.has(g.group) || !!q.trim() || state.onlyEligible || state.onlyMissingGpa;
+    if (live && state.onlyEligible && me && !g.isMine && !g.eligible) return '';
+    if (live && state.onlyMissingGpa && !members.length) return '';
+    if (!live && state.onlyMoved && !members.length) return '';
+    const open = state.openGroups.has(g.group) || !!q.trim() || (live ? (state.onlyEligible || state.onlyMissingGpa) : state.onlyMoved);
     const myBc = m.myBroadcast.get(g.group);
     const justMoved = g.members.some((s) => state.flash.has(s.id));
     let bcAction = '';
@@ -970,13 +1029,14 @@ function paintGroups() {
       if (myBc) bcAction = `<button type="button" class="btn btn-sm btn-outline-secondary" data-rot-act="cancel" data-id="${myBc.id}">ส่งถึงทั้งกลุ่มแล้ว · ยกเลิก</button>`;
       else if (g.eligible) bcAction = `<button type="button" class="btn btn-sm btn-outline-success" data-rot-act="ask-group" data-group="${g.group}">ขอแลกกับทุกคนที่แลกได้ (${g.eligible})</button>`;
     }
+    const movedInGroup = g.members.filter(hasMoved).length;
     return `<details class="rot-group ${g.isMine ? 'is-mine' : ''} ${justMoved ? 'is-flash' : ''}" data-group="${g.group}" ${open ? 'open' : ''}>
       <summary>
         ${groupChip(g.group)}
         <span class="rot-group-sum">
           <span class="rot-group-title">กลุ่ม ${g.group}${g.isMine ? ' · กลุ่มของคุณ' : ''}</span>
           ${planChips(g.group)}
-          <span class="rot-group-counts">${g.members.length} คน · ชาย ${g.male} หญิง ${g.female}${g.members.some((s) => s.staying) ? ` · อยู่กลุ่มนี้ ${g.members.filter((s) => s.staying).length}` : ''}${me && !g.isMine ? ` · <strong class="${g.eligible ? 'rot-ok' : ''}">แลกกับคุณได้ ${g.eligible}</strong>` : ''}</span>
+          <span class="rot-group-counts">${g.members.length} คน · ชาย ${g.male} หญิง ${g.female}${live && g.members.some((s) => s.staying) ? ` · อยู่กลุ่มนี้ ${g.members.filter((s) => s.staying).length}` : ''}${!live && movedInGroup ? ` · ย้ายเข้า ${movedInGroup}` : ''}${live && me && !g.isMine ? ` · <strong class="${g.eligible ? 'rot-ok' : ''}">แลกกับคุณได้ ${g.eligible}</strong>` : ''}</span>
         </span>
         <i class="bi bi-chevron-down rot-group-caret" aria-hidden="true"></i>
       </summary>
@@ -985,12 +1045,22 @@ function paintGroups() {
     </details>`;
   }).join('');
 
+  const overviewStrip = !live ? `<div class="rot-overview-stats">
+    <div class="rot-stat"><strong>${totalStudents}</strong><span>นักศึกษาทั้งหมด</span></div>
+    <div class="rot-stat"><strong>${movedStudentsCount}</strong><span>ย้ายกลุ่ม</span></div>
+    <div class="rot-stat"><strong>${totalStudents - movedStudentsCount}</strong><span>อยู่กลุ่มเดิม</span></div>
+    <div class="rot-stat"><strong>${totalSwapsCount}</strong><span>การแลกที่สำเร็จ</span></div>
+  </div>` : '';
+
   el.innerHTML = `
     <div class="rot-view-head">
-      <h2 class="rot-section-title">หาคนแลก</h2>
-      <p class="rot-muted">${me ? 'ปุ่ม <strong>ขอแลก</strong> สีเขียวขึ้นเฉพาะคนที่แลกกับคุณได้ · ' : ''}เกณฑ์ตอนนี้: ${escHtml(criteriaTh(state.board.round.gpa_rule))} · แตะแถวในตารางเพื่อไปที่กลุ่มนั้น</p>
+      <h2 class="rot-section-title">${live ? 'หาคนแลก' : 'สรุปผลแต่ละกลุ่ม'}</h2>
+      <p class="rot-muted">${live
+        ? `${me ? 'ปุ่ม <strong>ขอแลก</strong> สีเขียวขึ้นเฉพาะคนที่แลกกับคุณได้ · ' : ''}เกณฑ์ตอนนี้: ${escHtml(criteriaTh(state.board.round.gpa_rule))} · แตะแถวในตารางเพื่อไปที่กลุ่มนั้น`
+        : 'ดูรายชื่อสมาชิกปัจจุบันของแต่ละกลุ่ม พร้อมเส้นทางที่แต่ละคนย้ายมาและแลกกับใครบ้าง · แตะแถวในตารางเพื่อไปที่กลุ่มนั้น'}</p>
     </div>
-    ${me && !me.staying && needsGpa && (me.gpa === null || me.gpa === undefined)
+    ${overviewStrip}
+    ${live && me && !me.staying && needsGpa && (me.gpa === null || me.gpa === undefined)
       ? '<p class="rot-note is-warn"><i class="bi bi-exclamation-circle" aria-hidden="true"></i> กรอก GPA ในการ์ดของคุณก่อน — เกณฑ์ใช้ GPA เทียบ ตอนนี้จึงยังไม่มีใครที่แลกกับคุณได้</p>' : ''}
     ${needsGpa && missingGpa.length ? `
       <div class="rot-unswappable-banner">
@@ -1003,16 +1073,17 @@ function paintGroups() {
           <button type="button" class="btn btn-sm btn-custom" data-rot-act="copy-missing-gpa"><i class="bi bi-clipboard me-1"></i>คัดลอกส่ง LINE (${needGpa.length})</button>
         </div>
       </div>` : ''}
-    ${showGpa() ? '<p class="rot-note is-private"><i class="bi bi-eye" aria-hidden="true"></i> คุณเห็น GPA ของทุกคน — มีเฉพาะบัญชีที่กำหนดไว้เท่านั้น ผู้ดูแลคนอื่นและ master ไม่เห็น อย่าแคปหน้าจอนี้ส่งต่อ</p>' : ''}
-    ${me?.staying ? '<p class="rot-note"><i class="bi bi-pin-angle-fill" aria-hidden="true"></i> คุณเลือกอยู่กลุ่มนี้ไว้ จึงส่งหรือรับคำขอไม่ได้ · ปิดสวิตช์ในการ์ดของคุณถ้าเปลี่ยนใจ</p>' : ''}
-    ${routeFinder()}
+    ${live && showGpa() ? '<p class="rot-note is-private"><i class="bi bi-eye" aria-hidden="true"></i> คุณเห็น GPA ของทุกคน — มีเฉพาะบัญชีที่กำหนดไว้เท่านั้น ผู้ดูแลคนอื่นและ master ไม่เห็น อย่าแคปหน้าจอนี้ส่งต่อ</p>' : ''}
+    ${live && me?.staying ? '<p class="rot-note"><i class="bi bi-pin-angle-fill" aria-hidden="true"></i> คุณเลือกอยู่กลุ่มนี้ไว้ จึงส่งหรือรับคำขอไม่ได้ · ปิดสวิตช์ในการ์ดของคุณถ้าเปลี่ยนใจ</p>' : ''}
+    ${live ? routeFinder() : ''}
     ${recentStrip()}
     ${matrixHtml()}
     <div class="rot-filter">
       <input type="search" class="form-control form-control-sm" placeholder="ค้นหาชื่อ ชื่อเล่น หรือรหัสนักศึกษา"
              value="${escHtml(state.query)}" data-rot-input="query" aria-label="ค้นหาชื่อ ชื่อเล่น หรือรหัสนักศึกษา">
-      ${me ? `<label class="rot-switch"><input type="checkbox" data-rot-input="only" ${state.onlyEligible ? 'checked' : ''}> เฉพาะคนที่แลกกับฉันได้</label>` : ''}
+      ${live && me ? `<label class="rot-switch"><input type="checkbox" data-rot-input="only" ${state.onlyEligible ? 'checked' : ''}> เฉพาะคนที่แลกกับฉันได้</label>` : ''}
       ${needsGpa && needGpa.length ? `<label class="rot-switch"><input type="checkbox" data-rot-input="only-missing-gpa" ${state.onlyMissingGpa ? 'checked' : ''}> เฉพาะคนที่ยังไม่กรอก GPA (${needGpa.length})</label>` : ''}
+      ${!live && movedStudentsCount ? `<label class="rot-switch"><input type="checkbox" data-rot-input="only-moved" ${state.onlyMoved ? 'checked' : ''}> เฉพาะคนที่ย้ายกลุ่ม (${movedStudentsCount})</label>` : ''}
     </div>
     <div class="rot-groups">${groupsHtml || '<p class="rot-empty">ไม่พบชื่อที่ค้นหา</p>'}</div>`;
 }
@@ -1067,9 +1138,11 @@ function paintFeed() {
   const el = $('rotViewFeed');
   const m = state.model;
   const me = m.me;
+  const live = !!state.board?.round?.swaps_live;
   const name = (id) => escHtml(shortName(m.byId.get(id)));
   const closedTh = { declined: 'ไม่ตอบรับ', cancelled: 'ยกเลิกแล้ว', superseded: 'ปิดเอง เพราะมีการแลกอื่นก่อน' };
-  const f = me ? state.feedFilter : (state.feedFilter === 'mine' ? 'all' : state.feedFilter);
+  const f = !live && state.feedFilter === 'asks' ? 'all'
+    : (me ? state.feedFilter : (state.feedFilter === 'mine' ? 'all' : state.feedFilter));
   const pairById = new Map(swapPairs(state.board).map((p) => [p.id, p]));
   const involvesMe = (it) => {
     if (!me) return false;
@@ -1079,10 +1152,13 @@ function paintFeed() {
     return [q.requester_id, q.target_id, q.accepted_by].includes(me.id)
       || (it.kind === 'ask' && !q.target_id && q.to_group === me.current_group);
   };
-  const items = buildFeed(state.board).filter((it) => f === 'all'
-    || (f === 'swaps' && (it.kind === 'swap' || it.kind === 'admin' || it.kind === 'chain-done'))
-    || (f === 'asks' && (it.kind === 'ask' || it.kind === 'chain-open'))
-    || (f === 'mine' && involvesMe(it)));
+  const items = buildFeed(state.board).filter((it) => {
+    if (!live && (it.kind === 'ask' || it.kind === 'chain-open')) return false;
+    return f === 'all'
+      || (f === 'swaps' && (it.kind === 'swap' || it.kind === 'admin' || it.kind === 'chain-done'))
+      || (f === 'asks' && (it.kind === 'ask' || it.kind === 'chain-open'))
+      || (f === 'mine' && involvesMe(it));
+  });
   const rows = items.map((it) => {
     if (it.kind === 'swap') {
       const p = pairById.get(it.q.id);
@@ -1130,11 +1206,11 @@ function paintFeed() {
   });
   el.innerHTML = `
     <div class="rot-view-head">
-      <h2 class="rot-section-title">ความเคลื่อนไหว</h2>
-      <p class="rot-muted">ทุกคนในปี 6 เห็นคำขอที่รอตอบและการแลกที่สำเร็จ · การปฏิเสธหรือยกเลิกเห็นเฉพาะคนที่เกี่ยวข้อง</p>
+      <h2 class="rot-section-title">${live ? 'ความเคลื่อนไหว' : 'ประวัติการแลก'}</h2>
+      <p class="rot-muted">${live ? 'ทุกคนในปี 6 เห็นคำขอที่รอตอบและการแลกที่สำเร็จ · การปฏิเสธหรือยกเลิกเห็นเฉพาะคนที่เกี่ยวข้อง' : 'สรุปประวัติการแลกที่สำเร็จทั้งหมดในรอบนี้'}</p>
     </div>
     <div class="rot-chips" role="group" aria-label="กรอง">
-      ${FEED_FILTERS.filter(([k]) => k !== 'mine' || me).map(([k, label]) => `<button type="button" class="rot-chip" data-rot-act="feed-filter" data-f="${k}" aria-pressed="${f === k}">${label}</button>`).join('')}
+      ${FEED_FILTERS.filter(([k]) => (k !== 'mine' || me) && (live || k !== 'asks')).map(([k, label]) => `<button type="button" class="rot-chip" data-rot-act="feed-filter" data-f="${k}" aria-pressed="${f === k}">${label}</button>`).join('')}
     </div>
     <ul class="rot-feed">${rows.join('') || '<li class="rot-empty">ยังไม่มีความเคลื่อนไหว</li>'}</ul>`;
 }
@@ -1985,6 +2061,7 @@ async function onChange(e) {
   const t = e.target;
   if (t.dataset.rotInput === 'only') { state.onlyEligible = t.checked; paintGroups(); return; }
   if (t.dataset.rotInput === 'only-missing-gpa') { state.onlyMissingGpa = t.checked; paintGroups(); return; }
+  if (t.dataset.rotInput === 'only-moved') { state.onlyMoved = t.checked; paintGroups(); return; }
   if (t.dataset.rotInput === 'stay') { await setStaying(t); return; }
 }
 

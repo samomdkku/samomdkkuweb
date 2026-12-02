@@ -315,3 +315,33 @@ describe('off-criteria words (0262)', () => {
     }
   });
 });
+
+import { studentMovePaths } from './model.js';
+
+describe('studentMovePaths', () => {
+  it('builds full chronological path and separate partners for multi-hop swaps and chains', () => {
+    const board = {
+      requests: [],
+      moves: [
+        // Hop 1: s1 (A->C) swapped with s2 (C->A)
+        { student_id: 's1', from_group: 'A', to_group: 'C', request_id: 'r1', kind: 'swap', at: '2026-10-25T10:00:00Z' },
+        { student_id: 's2', from_group: 'C', to_group: 'A', request_id: 'r1', kind: 'swap', at: '2026-10-25T10:00:00Z' },
+        // Hop 2: s1 (C->D) in a 3-way chain with s3 (D->E) and s4 (E->C)
+        { student_id: 's1', from_group: 'C', to_group: 'D', chain_id: 'c1', kind: 'chain', at: '2026-10-26T12:00:00Z' },
+        { student_id: 's3', from_group: 'D', to_group: 'E', chain_id: 'c1', kind: 'chain', at: '2026-10-26T12:00:00Z' },
+        { student_id: 's4', from_group: 'E', to_group: 'C', chain_id: 'c1', kind: 'chain', at: '2026-10-26T12:00:00Z' },
+      ],
+    };
+    const paths = studentMovePaths(board);
+    const p1 = paths.get('s1');
+    expect(p1.path).toEqual(['A', 'C', 'D']);
+    expect(p1.steps).toHaveLength(2);
+    expect(p1.steps[0].partners).toEqual([{ id: 's2', from: 'C', to: 'A' }]);
+    expect(p1.steps[1].kind).toBe('chain');
+    expect(p1.steps[1].partners).toEqual([
+      { id: 's3', from: 'D', to: 'E' },
+      { id: 's4', from: 'E', to: 'C' },
+    ]);
+    expect(paths.get('s2').path).toEqual(['C', 'A']);
+  });
+});

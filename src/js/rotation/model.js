@@ -243,6 +243,61 @@ export function lastMoves(board) {
   return out;
 }
 
+/**
+ * Full chronological move path per student:
+ * student id → { path: ['A','C','D'], steps: [{ from, to, at, kind, off_criteria_reason, partners: [{ id, from, to }] }] }.
+ */
+export function studentMovePaths(board) {
+  const moves = [...(board?.moves || [])].sort((a, b) => String(a.at).localeCompare(String(b.at)));
+  const reqs = new Map((board?.requests || []).map((q) => [q.id, q]));
+  const byReq = new Map();
+  const byChain = new Map();
+  for (const m of moves) {
+    if (m.request_id) {
+      if (!byReq.has(m.request_id)) byReq.set(m.request_id, []);
+      byReq.get(m.request_id).push(m);
+    }
+    if (m.chain_id) {
+      if (!byChain.has(m.chain_id)) byChain.set(m.chain_id, []);
+      byChain.get(m.chain_id).push(m);
+    }
+  }
+
+  const out = new Map();
+  for (const m of moves) {
+    let partners = [];
+    if (m.request_id) {
+      const group = byReq.get(m.request_id) || [];
+      partners = group
+        .filter((o) => o.student_id !== m.student_id)
+        .map((o) => ({ id: o.student_id, from: o.from_group, to: o.to_group }));
+      if (!partners.length) {
+        const q = reqs.get(m.request_id);
+        const pid = q ? (q.requester_id === m.student_id ? q.accepted_by : q.requester_id) : null;
+        if (pid) partners = [{ id: pid, from: m.to_group, to: m.from_group }];
+      }
+    } else if (m.chain_id) {
+      const group = byChain.get(m.chain_id) || [];
+      partners = group
+        .filter((o) => o.student_id !== m.student_id)
+        .map((o) => ({ id: o.student_id, from: o.from_group, to: o.to_group }));
+    }
+
+    if (!out.has(m.student_id)) out.set(m.student_id, { path: [m.from_group], steps: [] });
+    const entry = out.get(m.student_id);
+    entry.path.push(m.to_group);
+    entry.steps.push({
+      from: m.from_group,
+      to: m.to_group,
+      at: m.at,
+      kind: m.kind,
+      off_criteria_reason: m.off_criteria_reason || null,
+      partners,
+    });
+  }
+  return out;
+}
+
 // ── แลกต่อเนื่อง (0255) ──────────────────────────────────────────────────────
 // A chain: the STARTER goes from_group → to_group; leg 1's taker via → from;
 // leg 2's taker to → via. All three move at once, or nobody does (server).
