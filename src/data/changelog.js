@@ -152,6 +152,7 @@ export const AREAS = {
  * workflow: yes, even if it was one line.
  */
 export const PENDING = [
+  { type: 'fixed', area: 'portal', audience: 'public', text: 'Golden Period: อัปเดตลิงก์ปุ่มเปิดชีท GPC Dashboard เป็นไฟล์ล่าสุดแล้ว', },
   { type: 'new', area: 'shop', audience: 'public', text: 'SAMO Shop: ตัวกรองแหล่งที่มาแบ่งเป็น SAMO official และ Students initiative '
     + 'กด SAMO official แล้วเลือกย่อยเป็น MD, MDI หรือ RT ได้ต่อจากปุ่มนั้นเลย '
     + 'Students initiative คือสินค้าจากโครงการของนักศึกษาที่ขายผ่านช่องทางของเขาเอง ดูรูปและรายละเอียดในร้านได้เหมือนสินค้าอื่น '
