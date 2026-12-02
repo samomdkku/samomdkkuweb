@@ -341,12 +341,13 @@ async function main() {
   }
 
   // A blip is not news. The loop already retries; the channel hears about a
-  // failure only once it has PERSISTED (FAILS_BEFORE_ALERT in a row, ~1 min),
+  // failure only once it has PERSISTED (FAILS_BEFORE_ALERT in a row, ~3 min,
+  // so brief ~1 min KKU→Cloudflare network blips self-heal quietly),
   // and hears that it has recovered — a warning nobody withdraws reads as a
   // standing outage (2026-09-23: one "fetch failed" that healed in 100 s).
   // START-UP is inside the loop too: Discord or Supabase down during a deploy
   // restart used to crash-loop under systemd with no alert at all.
-  const FAILS_BEFORE_ALERT = 3;
+  const FAILS_BEFORE_ALERT = 5;
   let booted = false; let paused = false;
   let lastFull = 0; let backoff = 0; let fails = 0; let alerted = false; let lastBeat = 0;
   // "Check everything now" is answered by COMPARING THE REQUEST, not two
