@@ -1,6 +1,6 @@
 # แลก Rotation — ปี 6 swap their rotation group
 
-Built 2026-10-24 from the faculty's PDF *ตาราง Rotation ปี 6 Block 1
+ริเริ่มแนวคิดโดย **ภูริพัฒณ์ มหาพรหมรักษ์ (เอิง)** · Built 2026-10-24 from the faculty's PDF *ตาราง Rotation ปี 6 Block 1
 ปีการศึกษา 2570 (แจ้งนศ. 24-10-69)*. This file is the map for whoever works on it
 next, human or AI (Antigravity, Gemini, Claude). Read it end to end before
 changing anything; every section names the file that owns the thing.

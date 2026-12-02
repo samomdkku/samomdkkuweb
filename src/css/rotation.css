@@ -630,6 +630,15 @@ button.rot-matrix-row:focus-visible { outline: 2px solid var(--brand-primary); o
   font-size: 0.74rem;
   color: var(--ink-700);
 }
+.rot-credit {
+  margin: 0.15rem 0 0;
+  font-size: 0.8rem;
+  color: var(--ink-600);
+}
+.rot-credit strong {
+  color: var(--ink-800);
+  font-weight: 600;
+}
 
 
 

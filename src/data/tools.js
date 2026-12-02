@@ -172,7 +172,7 @@ export const TOOLS = [
     kind: 'path',
     path: '/rotation',
     name: 'แลก Rotation ปี 6',
-    desc: 'ดูกลุ่ม Rotation และตารางของคุณ แลกกลุ่มกับเพื่อนที่ตรงเกณฑ์',
+    desc: 'ดูกลุ่ม Rotation และตารางของคุณ แลกกลุ่มกับเพื่อนที่ตรงเกณฑ์ (ริเริ่มแนวคิดโดย ภูริพัฒณ์ มหาพรหมรักษ์ (เอิง))',
     icon: 'bi-arrow-left-right',
     color: '#2f8f6b',
     keywords: 'rotation แลก สลับ กลุ่ม block ตาราง ปี6 extern',

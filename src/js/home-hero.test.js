@@ -107,14 +107,14 @@ describe('the home tool rail', () => {
 });
 
 describe('the banner markup', () => {
-  it('has the four slides: rotation, welcome, shop, ประกาศ', () => {
+  it('has the three slides: welcome, shop, ประกาศ', () => {
     const slides = [...home.matchAll(/class="hero-slide hero-slide--(\w+)"/g)].map((m) => m[1]);
-    expect(slides).toEqual(['rotation', 'welcome', 'shop', 'news']);
+    expect(slides).toEqual(['welcome', 'shop', 'news']);
   });
 
   it('every slide link opens through the in-app tab handler and keeps a real href', () => {
     const links = [...home.matchAll(/<a class="hero-link" ([^>]*)>/g)].map((m) => m[1]);
-    expect(links).toHaveLength(3);
+    expect(links).toHaveLength(2);
     for (const a of links) {
       expect(a).toMatch(/href="\/\w+"/);
       expect(a).toMatch(/data-dept-tool-tab="pills-[\w-]+-tab"/);
