@@ -152,8 +152,8 @@ export const AREAS = {
  * workflow: yes, even if it was one line.
  */
 export const PENDING = [
-  { type: 'improved', area: 'portal', audience: 'public', text: 'แลก Rotation: ปิดรอบการแลกแล้ว ลบข้อมูล GPA และช่องทางติดต่อทั้งหมดออกจากเซิร์ฟเวอร์ '
-    + 'หน้าเว็บแสดงผลสรุปว่าใครอยู่กลุ่มไหน พร้อมเส้นทางการย้ายกลุ่มแต่ละขั้นและผู้ที่แลกด้วย', },
+  { type: 'improved', area: 'portal', audience: 'public', text: 'แลก Rotation: ปิดรอบและล้างข้อมูลนักศึกษา รายชื่อ และประวัติการแลกทั้งหมดออกจากระบบออนไลน์แล้ว '
+    + 'คงโครงสร้างระบบและโหมดลองใช้แบบจำลองไว้สำหรับปีการศึกษาถัดไป', },
   { type: 'fixed', area: 'portal', audience: 'public', text: 'Golden Period: อัปเดตลิงก์ปุ่มเปิดชีท GPC Dashboard เป็นไฟล์ล่าสุดแล้ว', },
   { type: 'new', area: 'shop', audience: 'public', text: 'SAMO Shop: ตัวกรองแหล่งที่มาแบ่งเป็น SAMO official และ Students initiative '
     + 'กด SAMO official แล้วเลือกย่อยเป็น MD, MDI หรือ RT ได้ต่อจากปุ่มนั้นเลย '
